@@ -1,0 +1,77 @@
+name: Build KvantSA APK
+
+on:
+  push:
+    paths:
+      - "build-source.tar.xz"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout sanitized source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Extract sanitized project
+        run: tar -xJf build-source.tar.xz
+
+      - name: Install web dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build web interface
+        run: npm run build
+
+      - name: Bundle web interface into Android app
+        run: |
+          mkdir -p android-app/app/src/main/assets
+          cp -R dist/. android-app/app/src/main/assets/
+
+      - name: Assemble debug APK
+        working-directory: android-app
+        run: gradle --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Verify and rename APK
+        run: |
+          APK="android-app/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          mkdir -p out
+          cp "$APK" out/KvantSA.apk
+
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: KvantSA-APK
+          path: out/KvantSA.apk
+          if-no-files-found: error
+          retention-days: 14
